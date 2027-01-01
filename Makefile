@@ -35,3 +35,4 @@ migrate-down: ## Roll back the last migration
 
 seed: ## Load dev seed data
 	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/seed
+	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/seed -seed cmd/seed/learning.sql
