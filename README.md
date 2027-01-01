@@ -1,76 +1,84 @@
-cpd-hub-backend
+# CPD Hub Backend
 
-This repository uses Clean Architecture (Hexagonal) for a Go backend.
+[![CI](https://github.com/Bereke1t2/cpd-hub-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/Bereke1t2/cpd-hub-backend/actions/workflows/ci.yml)
 
-Folder layout (high level):
+REST API for [CPD Hub](https://github.com/Bereke1t2/cpd-hub), a Flutter app for a competitive programming club. Written in Go with Gin and PostgreSQL.
 
-- cmd/server - application entrypoint
-- internal/domain - core entities and repository interfaces
-- internal/usecase - business logic and worker pool implementation
-- internal/infrastructure - persistence implementations and configuration
-- internal/delivery - HTTP transport layer (handlers, server)
+## What it does
 
-Getting started:
+- **Accounts**: signup, login and refresh tokens (JWT, bcrypt).
+- **Problems**: daily problem, likes, solved state per user, and bookmarks.
+- **Contests**: pulls contests from Codeforces and Kontests, caches them, and refreshes them in the background.
+- **Profiles**: rating history, activity heatmap, attendance and submissions.
+- **Practice**: a review queue using SM-2 spaced repetition, and a list of problems to upsolve.
+- **Learning**: topics, tracks, lessons and courses.
+- **Streaks**: daily streaks, goals and problem ladders.
 
-1. go mod tidy
-2. go run ./cmd/server
+Login and signup are limited to 5 requests per minute per IP. Most write endpoints are limited to 30 per minute.
 
-This is a scaffold — implement your entities, usecases and infra as needed.
+## Run it locally
 
-## Local development with Postgres (optional)
+You need Go 1.24+ and Docker.
 
-A `docker-compose.yml` is included to run a local Postgres instance for development. The project will automatically use Postgres when the `DATABASE_URL` environment variable is set.
+```bash
+git clone https://github.com/Bereke1t2/cpd-hub-backend.git
+cd cpd-hub-backend
 
-Quick start (uses Docker):
+docker compose up -d --wait   # Postgres on port 5432
+make migrate-up               # create the tables
+make seed                     # load sample data
+make run                      # API on http://localhost:8080
+```
 
-1. Start Postgres:
+Create a user:
 
-   docker compose up -d
+```bash
+curl -X POST http://localhost:8080/api/auth/signup \
+  -H 'Content-Type: application/json' \
+  -d '{"fullName":"Alice Example","email":"alice@example.com","password":"secret123","confirmPassword":"secret123"}'
+```
 
-2. The compose file mounts `internal/infrastructure/postgres/seed.sql` into the container so initial seed data is applied on first startup. If you need to re-seed after the first run, see the "Seeding manually" section below.
+Use the token from the response for the other endpoints:
 
-3. Run the server (example):
+```bash
+curl -H "Authorization: Bearer <token>" http://localhost:8080/api/problems/daily
+```
 
-   DATABASE_URL=postgres://postgres:postgres@localhost:5432/cpdhub go run ./cmd/server
+The full API is described in [docs/openapi.yaml](docs/openapi.yaml). A running server also serves it at `/openapi.yaml`.
 
+## Settings
 
-## Seeding the database
+Copy `.env.example` to `.env` to change these.
 
-A seed SQL file is provided at `internal/infrastructure/postgres/seed.sql` with example problems, contests, info and activity records. By default the Docker Compose setup will run the seed file on container initialization. To run the seed manually you can use `psql` (make sure `DATABASE_URL` is set) or use the helper script `scripts/seed_db.sh`.
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `DATABASE_URL` | none | Required. Postgres connection string. |
+| `JWT_SECRET` | a dev value | Must be set when `APP_ENV=production`. |
+| `SERVER_ADDR` | `:8080` | |
+| `APP_ENV` | `dev` | `dev`, `staging` or `production`. |
+| `CORS_ORIGINS` | `*` | Comma-separated list. |
+| `AUTO_MIGRATE` | `false` | Run migrations when the server starts. |
 
-Manual seed with psql:
+## Code layout
 
-   psql "$DATABASE_URL" -f internal/infrastructure/postgres/seed.sql
+```
+cmd/server               starts the API
+cmd/migrate, cmd/seed    database tools
+internal/domain          types and repository interfaces
+internal/usecase         business logic
+internal/infrastructure  Postgres, contest clients, JWT, config
+internal/delivery        HTTP handlers, routes, middleware
+migrations               SQL migrations
+```
 
-Or using the helper script:
+## Tests
 
-   chmod +x scripts/seed_db.sh
-   ./scripts/seed_db.sh
+```bash
+make test
+```
 
+CI also runs the migrations and the integration tests against a real Postgres.
 
-## Environment
+## Running in production
 
-- SERVER_ADDR - address the Go server will bind to (default `:8080`).
-- DATABASE_URL - Postgres DSN (optional). When set the server will connect to Postgres and use DB-backed repositories.
-- JWT_SECRET - secret used to sign JWT tokens (default fallback present for local dev).
-
-
-## Example API usage
-
-Sign up (creates user and returns token):
-
-curl -X POST http://localhost:8080/api/auth/signup -H 'Content-Type: application/json' -d '{"fullName":"Alice","email":"alice","password":"secret","confirmPassword":"secret"}'
-
-Login:
-
-curl -X POST http://localhost:8080/api/auth/login -H 'Content-Type: application/json' -d '{"email":"alice","password":"secret"}'
-
-Use token for protected request (replace <token> below):
-
-curl -H "Authorization: Bearer <token>" http://localhost:8080/api/info
-
-
-## Notes
-
-- The seed file intentionally avoids inserting plaintext passwords. Use the signup endpoint to create users (it stores bcrypt-hashed passwords).
-- For production use you should manage migrations with a proper migration tool and use a secure JWT secret.
+`/healthz` and `/readyz` are for health checks and `/metrics` is for Prometheus. Deploy and rollback steps are in the [runbook](docs/RUNBOOK.md).
